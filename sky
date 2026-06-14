@@ -1,0 +1,1049 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>천구 시뮬레이터 · Celestial Sphere</title>
+<style>
+  /* ───────────────────────── 디자인 토큰 ─────────────────────────
+     관측소 계기판 컨셉: 깊은 우주의 남색 배경 + 황동/호박색 계기 악센트.
+     디스플레이 폰트는 데이터 라벨에 어울리는 좁은 고딕 느낌을 흉내내기 위해
+     자간을 넓힌 산세리프를 사용한다. */
+  :root{
+    --bg-deep:#04060f;
+    --bg-panel:rgba(10,15,30,0.82);
+    --bg-panel-solid:#0a0f1e;
+    --ink:#e8ecf6;
+    --ink-dim:#8b95b2;
+    --ink-faint:#5a6party; /* placeholder, overridden below */
+    --line:rgba(140,160,210,0.16);
+    --amber:#f2b65a;        /* 계기 악센트(태양/하이라이트) */
+    --amber-soft:rgba(242,182,90,0.14);
+    --cyan:#6fd6ff;         /* 보조 악센트(좌표/선택) */
+    --constellation:#5e86d6;
+    --ecliptic:#f2b65a;
+    --equator:#56c0a8;
+    --radius:10px;
+    --shadow:0 10px 40px rgba(0,0,0,0.55);
+  }
+  :root{ --ink-faint:#566187; }
+
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; height:100%; overflow:hidden; background:var(--bg-deep); }
+  body{
+    font-family:"Segoe UI", "Pretendard", "Apple SD Gothic Neo", system-ui, sans-serif;
+    color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+    user-select:none;
+    touch-action:none;
+  }
+  canvas{ display:block; }
+  #scene{ position:fixed; inset:0; }
+
+  /* 라벨(별/별자리 이름) — 캔버스 위에 절대배치 */
+  #labels{ position:fixed; inset:0; pointer-events:none; z-index:5; }
+  .label{
+    position:absolute; transform:translate(-50%,-50%);
+    font-size:11px; letter-spacing:.06em; white-space:nowrap;
+    color:var(--ink-dim); text-shadow:0 0 6px #000, 0 0 3px #000;
+    pointer-events:none;
+  }
+  .label.constellation{
+    color:var(--constellation); font-size:12px; letter-spacing:.18em;
+    text-transform:uppercase; font-weight:600; opacity:.85;
+  }
+  .label.star{ color:#cfd8ee; }
+  .label.sun{ color:var(--amber); font-weight:700; letter-spacing:.12em; }
+
+  /* ───────────────────────── 패널 공통 ───────────────────────── */
+  .panel{
+    position:fixed; z-index:10;
+    background:var(--bg-panel);
+    backdrop-filter:blur(14px);
+    -webkit-backdrop-filter:blur(14px);
+    border:1px solid var(--line);
+    border-radius:var(--radius);
+    box-shadow:var(--shadow);
+  }
+  .panel h2{
+    margin:0; padding:13px 16px 9px;
+    font-size:10px; font-weight:700; letter-spacing:.24em; text-transform:uppercase;
+    color:var(--amber); border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:8px;
+  }
+  .panel h2::before{ content:""; width:6px; height:6px; border-radius:50%; background:var(--amber); box-shadow:0 0 8px var(--amber); }
+  .panel .body{ padding:14px 16px; }
+
+  /* 좌측 컨트롤 패널 */
+  #left{ top:14px; left:14px; width:268px; max-height:calc(100vh - 28px); display:flex; flex-direction:column; }
+  #left .body{ overflow-y:auto; }
+
+  .field{ margin-bottom:14px; }
+  .field:last-child{ margin-bottom:0; }
+  .field > label{
+    display:block; font-size:10px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--ink-faint); margin-bottom:6px;
+  }
+  .date-row{ display:grid; grid-template-columns: 1.4fr 1fr 1fr; gap:6px; }
+  .time-row{ display:grid; grid-template-columns: 1fr 1fr; gap:6px; }
+  input[type="number"]{
+    width:100%; background:#070b16; border:1px solid var(--line); color:var(--ink);
+    border-radius:7px; padding:7px 8px; font-size:13px; font-variant-numeric:tabular-nums;
+    text-align:center;
+  }
+  input[type="number"]:focus{ outline:none; border-color:var(--cyan); box-shadow:0 0 0 2px rgba(111,214,255,0.15); }
+  input::-webkit-outer-spin-button, input::-webkit-inner-spin-button{ -webkit-appearance:none; margin:0; }
+  input[type=number]{ -moz-appearance:textfield; }
+
+  .hint{ font-size:10px; color:var(--ink-faint); margin-top:5px; line-height:1.4; }
+
+  .btn-row{ display:flex; gap:6px; }
+  button{
+    flex:1; cursor:pointer; font-family:inherit;
+    background:#0e1426; color:var(--ink); border:1px solid var(--line);
+    border-radius:7px; padding:8px 6px; font-size:12px; letter-spacing:.04em;
+    transition:background .15s, border-color .15s, color .15s;
+  }
+  button:hover{ background:#161e36; border-color:var(--cyan); }
+  button:active{ transform:translateY(1px); }
+  button.primary{ background:var(--amber-soft); border-color:rgba(242,182,90,.5); color:var(--amber); }
+  button.primary:hover{ background:rgba(242,182,90,.22); }
+  button.active{ background:var(--amber-soft); border-color:var(--amber); color:var(--amber); }
+
+  select{
+    width:100%; background:#070b16; color:var(--ink); border:1px solid var(--line);
+    border-radius:7px; padding:8px; font-size:13px; font-family:inherit; cursor:pointer;
+  }
+  select:focus{ outline:none; border-color:var(--cyan); }
+
+  /* 속도 슬라이더형 버튼 그리드 */
+  .speed-grid{ display:grid; grid-template-columns:repeat(3,1fr); gap:5px; }
+  .speed-grid button{ padding:7px 2px; font-size:11px; }
+
+  /* 토글 행 */
+  .toggle{
+    display:flex; align-items:center; justify-content:space-between;
+    padding:7px 0; font-size:13px; color:var(--ink-dim); cursor:pointer;
+    border-bottom:1px dashed var(--line);
+  }
+  .toggle:last-child{ border-bottom:none; }
+  .toggle .sw{
+    width:38px; height:20px; border-radius:20px; background:#1a2238; position:relative;
+    transition:background .2s; flex:none; border:1px solid var(--line);
+  }
+  .toggle .sw::after{
+    content:""; position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:50%;
+    background:var(--ink-faint); transition:transform .2s, background .2s;
+  }
+  .toggle.on .sw{ background:rgba(111,214,255,.25); border-color:var(--cyan); }
+  .toggle.on .sw::after{ transform:translateX(18px); background:var(--cyan); }
+  .toggle.on{ color:var(--ink); }
+
+  .search-row{ display:flex; gap:6px; }
+  .search-row input[type="text"]{
+    flex:1; background:#070b16; border:1px solid var(--line); color:var(--ink);
+    border-radius:7px; padding:8px; font-size:13px;
+  }
+  .search-row input:focus{ outline:none; border-color:var(--cyan); }
+  .search-row button{ flex:none; width:54px; }
+
+  /* 우측 정보 패널 */
+  #right{ top:14px; right:14px; width:236px; }
+  .stat{ display:flex; justify-content:space-between; align-items:baseline; padding:7px 0; border-bottom:1px dashed var(--line); }
+  .stat:last-child{ border-bottom:none; }
+  .stat .k{ font-size:10px; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-faint); }
+  .stat .v{ font-size:14px; font-variant-numeric:tabular-nums; color:var(--ink); text-align:right; }
+  .stat .v.big{ font-size:16px; color:var(--cyan); }
+  #starName{ font-size:16px; font-weight:600; color:var(--amber); margin-bottom:4px; min-height:20px; }
+  #starEmpty{ color:var(--ink-faint); font-size:12px; line-height:1.5; }
+
+  /* 하단 상태 바 */
+  #bottom{
+    left:50%; bottom:14px; transform:translateX(-50%);
+    display:flex; align-items:stretch; gap:0; padding:0; overflow:hidden;
+  }
+  #bottom .cell{ padding:11px 20px; border-right:1px solid var(--line); text-align:center; }
+  #bottom .cell:last-child{ border-right:none; }
+  #bottom .cell .k{ font-size:9px; letter-spacing:.18em; text-transform:uppercase; color:var(--ink-faint); display:block; margin-bottom:3px; }
+  #bottom .cell .v{ font-size:15px; font-variant-numeric:tabular-nums; color:var(--ink); }
+  #bottom .cell .v.amber{ color:var(--amber); }
+
+  /* 재생 상태 표시등 */
+  #playState{ display:inline-flex; align-items:center; gap:6px; }
+  #playState .dot{ width:7px; height:7px; border-radius:50%; background:var(--ink-faint); }
+  #playState.playing .dot{ background:var(--amber); box-shadow:0 0 8px var(--amber); animation:pulse 1.1s infinite; }
+  @keyframes pulse{ 50%{ opacity:.35; } }
+
+  /* 안내 토스트 */
+  #toast{
+    position:fixed; bottom:84px; left:50%; transform:translateX(-50%) translateY(20px);
+    background:var(--bg-panel-solid); border:1px solid var(--line); color:var(--ink);
+    padding:10px 18px; border-radius:24px; font-size:13px; z-index:30;
+    opacity:0; pointer-events:none; transition:opacity .25s, transform .25s; box-shadow:var(--shadow);
+  }
+  #toast.show{ opacity:1; transform:translateX(-50%) translateY(0); }
+
+  /* 모바일 패널 접기 */
+  .collapse-btn{ display:none; }
+  @media (max-width:760px){
+    #left{ width:calc(100vw - 28px); max-height:46vh; }
+    #right{ width:calc(50vw - 18px); top:auto; bottom:96px; right:14px; }
+    #bottom{ flex-wrap:wrap; max-width:calc(100vw - 28px); }
+    #bottom .cell{ padding:8px 12px; }
+    .collapse-btn{ display:block; position:absolute; top:9px; right:10px; width:26px; height:26px; flex:none; padding:0; }
+    #left.collapsed .body{ display:none; }
+  }
+
+  /* 로딩 오버레이 */
+  #loader{ position:fixed; inset:0; z-index:50; background:var(--bg-deep); display:flex;
+    align-items:center; justify-content:center; flex-direction:column; gap:14px; transition:opacity .6s; }
+  #loader .ring{ width:42px; height:42px; border:3px solid var(--line); border-top-color:var(--amber); border-radius:50%; animation:spin .9s linear infinite; }
+  #loader p{ font-size:12px; letter-spacing:.2em; text-transform:uppercase; color:var(--ink-faint); }
+  @keyframes spin{ to{ transform:rotate(360deg); } }
+</style>
+</head>
+<body>
+
+<div id="scene"></div>
+<div id="labels"></div>
+
+<!-- ───── 좌측: 컨트롤 ───── -->
+<aside class="panel" id="left">
+  <h2>관측 제어
+    <button class="collapse-btn" id="collapseBtn" title="접기/펼치기">≡</button>
+  </h2>
+  <div class="body">
+
+    <div class="field">
+      <label>날짜 (연 · 월 · 일)</label>
+      <div class="date-row">
+        <input type="number" id="inYear"  value="2026" step="1">
+        <input type="number" id="inMonth" value="6" min="1" max="12">
+        <input type="number" id="inDay"   value="14" min="1" max="31">
+      </div>
+      <div class="hint">연도는 천문 표기. 0 = 기원전 1년, −2999 = 기원전 3000년. 범위 −3000 ~ 3000.</div>
+    </div>
+
+    <div class="field">
+      <label>시각 (시 · 분, UTC)</label>
+      <div class="time-row">
+        <input type="number" id="inHour" value="12" min="0" max="23">
+        <input type="number" id="inMin"  value="0"  min="0" max="59">
+      </div>
+    </div>
+
+    <div class="field">
+      <div class="btn-row">
+        <button id="applyDate" class="primary">날짜 적용</button>
+        <button id="nowBtn">현재로</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>재생</label>
+      <div class="btn-row">
+        <button id="playBtn">▶ 재생</button>
+        <button id="pauseBtn">⏸ 정지</button>
+        <button id="resetBtn">⟲ 초기화</button>
+      </div>
+    </div>
+
+    <div class="field">
+      <label>배속</label>
+      <div class="speed-grid" id="speedGrid"></div>
+    </div>
+
+    <div class="field">
+      <label>표시 옵션</label>
+      <div class="toggle on" data-key="constLines"><span>별자리 연결선</span><span class="sw"></span></div>
+      <div class="toggle on" data-key="constNames"><span>별자리 이름</span><span class="sw"></span></div>
+      <div class="toggle"    data-key="starNames"><span>밝은 별 이름</span><span class="sw"></span></div>
+      <div class="toggle"    data-key="precession"><span>세차 운동 적용</span><span class="sw"></span></div>
+      <div class="toggle on" data-key="ecliptic"><span>황도선</span><span class="sw"></span></div>
+      <div class="toggle"    data-key="equator"><span>천구 적도</span><span class="sw"></span></div>
+      <div class="toggle"    data-key="grid"><span>적경·적위 격자</span><span class="sw"></span></div>
+      <div class="toggle on" data-key="milkyway"><span>은하수</span><span class="sw"></span></div>
+      <div class="toggle on" data-key="sunTrail"><span>태양 이동 궤적</span><span class="sw"></span></div>
+    </div>
+
+    <div class="field">
+      <label>검색 (별 / 별자리)</label>
+      <div class="search-row">
+        <input type="text" id="searchInput" placeholder="예: Vega, 오리온자리" />
+        <button id="searchBtn">찾기</button>
+      </div>
+      <div class="hint">이름 일부만 입력해도 됩니다. 한글·영문 모두 지원.</div>
+    </div>
+
+    <div class="field">
+      <button id="shotBtn" class="primary" style="flex:none; width:100%;">📷 스크린샷 저장</button>
+    </div>
+
+  </div>
+</aside>
+
+<!-- ───── 우측: 선택 정보 ───── -->
+<aside class="panel" id="right">
+  <h2>선택한 천체</h2>
+  <div class="body">
+    <div id="starName"></div>
+    <div id="starEmpty">하늘의 별을 클릭하면<br>상세 정보가 표시됩니다.</div>
+    <div id="starInfo" style="display:none;">
+      <div class="stat"><span class="k">적경 RA</span><span class="v" id="sRA">—</span></div>
+      <div class="stat"><span class="k">적위 Dec</span><span class="v" id="sDec">—</span></div>
+      <div class="stat"><span class="k">겉보기 등급</span><span class="v big" id="sMag">—</span></div>
+      <div class="stat"><span class="k">소속 별자리</span><span class="v" id="sConst">—</span></div>
+    </div>
+  </div>
+</aside>
+
+<!-- ───── 하단: 시뮬레이션 상태 ───── -->
+<div class="panel" id="bottom">
+  <div class="cell">
+    <span class="k">시뮬레이션 날짜</span>
+    <span class="v" id="bDate">—</span>
+  </div>
+  <div class="cell">
+    <span class="k">태양 RA / Dec</span>
+    <span class="v amber" id="bSun">—</span>
+  </div>
+  <div class="cell">
+    <span class="k">태양이 위치한 별자리</span>
+    <span class="v amber" id="bConst">—</span>
+  </div>
+  <div class="cell">
+    <span class="k">상태</span>
+    <span class="v" id="playState"><span class="dot"></span><span id="playLabel">정지</span></span>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<div id="loader"><div class="ring"></div><p>천구 데이터 로딩 중…</p></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+/* =========================================================================
+   천구 시뮬레이터
+   - 좌표계: J2000 적도좌표(RA/Dec). 태양은 Meeus 저정밀 태양 위치 알고리즘.
+   - 별 데이터: 밝은 별·별자리 구성별은 실측 J2000 좌표(아래 CONSTELLATIONS),
+                나머지는 사실적 등급 분포로 채운 배경 별(성능/분위기용).
+   - 세차: 황도극 축에 대한 강체 회전 근사(일반세차 ~50.29"/년).
+   ========================================================================= */
+'use strict';
+
+const D2R = Math.PI/180, R2D = 180/Math.PI;
+const SKY_R = 1000;                 // 천구 반지름
+const PREC_RATE = 50.288/3600;      // 일반세차 도/년
+
+/* ───────────────── 실측 별자리 데이터 (J2000) ─────────────────
+   각 star: { n:이름, ra:적경(시), dec:적위(도), m:겉보기등급, c?:색 }
+   lines: 해당 별자리 stars 배열 내 인덱스 쌍.  황도 12궁 전체 + 대표 별자리. */
+const CONSTELLATIONS = {
+  "Orion": { ko:"오리온자리",
+    stars:[{n:"Betelgeuse",ra:5.9195,dec:7.407,m:0.45,c:0xffb27a},{n:"Rigel",ra:5.2422,dec:-8.202,m:0.18,c:0xbcd2ff},
+      {n:"Bellatrix",ra:5.4188,dec:6.350,m:1.64},{n:"Mintaka",ra:5.5334,dec:-0.299,m:2.25},
+      {n:"Alnilam",ra:5.6036,dec:-1.202,m:1.69},{n:"Alnitak",ra:5.6793,dec:-1.943,m:1.74},
+      {n:"Saiph",ra:5.7959,dec:-9.670,m:2.07},{n:"Meissa",ra:5.5855,dec:9.934,m:3.39}],
+    lines:[[0,2],[2,3],[3,4],[4,5],[5,0],[5,6],[3,1],[6,1],[0,7],[2,7]] },
+  "UrsaMajor": { ko:"큰곰자리",
+    stars:[{n:"Dubhe",ra:11.0621,dec:61.751,m:1.79},{n:"Merak",ra:11.0307,dec:56.383,m:2.37},
+      {n:"Phecda",ra:11.8972,dec:53.695,m:2.44},{n:"Megrez",ra:12.2571,dec:57.033,m:3.31},
+      {n:"Alioth",ra:12.9005,dec:55.960,m:1.77},{n:"Mizar",ra:13.3987,dec:54.925,m:2.27},
+      {n:"Alkaid",ra:13.7923,dec:49.313,m:1.86}],
+    lines:[[0,1],[1,2],[2,3],[3,0],[3,4],[4,5],[5,6]] },
+  "UrsaMinor": { ko:"작은곰자리",
+    stars:[{n:"Polaris",ra:2.5303,dec:89.264,m:1.98},{n:"Yildun",ra:17.5369,dec:86.586,m:4.36},
+      {n:"Epsilon UMi",ra:16.766,dec:82.037,m:4.21},{n:"Zeta UMi",ra:15.734,dec:77.794,m:4.32},
+      {n:"Kochab",ra:14.8451,dec:74.156,m:2.07},{n:"Pherkad",ra:15.345,dec:71.834,m:3.00},
+      {n:"Eta UMi",ra:16.291,dec:75.755,m:4.95}],
+    lines:[[0,1],[1,2],[2,3],[3,4],[4,5],[5,6],[6,3]] },
+  "Cassiopeia": { ko:"카시오페이아자리",
+    stars:[{n:"Segin",ra:1.9066,dec:63.670,m:3.35},{n:"Ruchbah",ra:1.4303,dec:60.235,m:2.68},
+      {n:"Gamma Cas",ra:0.9451,dec:60.717,m:2.47},{n:"Schedar",ra:0.6751,dec:56.537,m:2.24},
+      {n:"Caph",ra:0.1530,dec:59.150,m:2.28}],
+    lines:[[0,1],[1,2],[2,3],[3,4]] },
+  "Cygnus": { ko:"백조자리",
+    stars:[{n:"Deneb",ra:20.6905,dec:45.280,m:1.25,c:0xdfeaff},{n:"Sadr",ra:20.3705,dec:40.257,m:2.23},
+      {n:"Gienah",ra:20.7704,dec:33.970,m:2.46},{n:"Delta Cyg",ra:19.7495,dec:45.131,m:2.87},
+      {n:"Albireo",ra:19.5121,dec:27.960,m:3.05}],
+    lines:[[0,1],[1,2],[1,3],[1,4]] },
+  "Lyra": { ko:"거문고자리",
+    stars:[{n:"Vega",ra:18.6156,dec:38.784,m:0.03,c:0xcfe0ff},{n:"Sheliak",ra:18.8347,dec:33.363,m:3.52},
+      {n:"Sulafat",ra:18.9824,dec:32.690,m:3.25},{n:"Zeta Lyr",ra:18.7461,dec:37.605,m:4.34}],
+    lines:[[0,3],[3,1],[1,2],[2,3]] },
+  "Aquila": { ko:"독수리자리",
+    stars:[{n:"Altair",ra:19.8464,dec:8.868,m:0.76},{n:"Tarazed",ra:19.7710,dec:10.613,m:2.72},
+      {n:"Alshain",ra:19.9219,dec:6.407,m:3.71},{n:"Delta Aql",ra:19.4252,dec:3.115,m:3.36}],
+    lines:[[1,0],[0,2],[0,3]] },
+  "Bootes": { ko:"목동자리",
+    stars:[{n:"Arcturus",ra:14.2610,dec:19.182,m:-0.05,c:0xffc98a},{n:"Izar",ra:14.7497,dec:27.074,m:2.35},
+      {n:"Seginus",ra:14.5347,dec:38.308,m:3.04},{n:"Nekkar",ra:15.0322,dec:40.390,m:3.49},
+      {n:"Rho Boo",ra:14.5298,dec:30.371,m:3.57}],
+    lines:[[0,1],[1,2],[2,3],[1,4]] },
+  "Leo": { ko:"사자자리",
+    stars:[{n:"Regulus",ra:10.1395,dec:11.967,m:1.36,c:0xcfe0ff},{n:"Denebola",ra:11.8177,dec:14.572,m:2.14},
+      {n:"Algieba",ra:10.3329,dec:19.842,m:2.28},{n:"Zosma",ra:11.2351,dec:20.524,m:2.56},
+      {n:"Chort",ra:11.2371,dec:15.430,m:3.34},{n:"Eta Leo",ra:10.2781,dec:16.763,m:3.48}],
+    lines:[[0,5],[5,2],[2,3],[3,1],[1,4],[4,0],[4,3]] },
+  "Gemini": { ko:"쌍둥이자리",
+    stars:[{n:"Pollux",ra:7.7553,dec:28.026,m:1.14,c:0xffcf94},{n:"Castor",ra:7.5766,dec:31.888,m:1.58},
+      {n:"Alhena",ra:6.6285,dec:16.399,m:1.93},{n:"Wasat",ra:7.3354,dec:21.982,m:3.53},
+      {n:"Mebsuta",ra:6.7322,dec:25.131,m:2.98},{n:"Tejat",ra:6.3827,dec:22.514,m:2.87}],
+    lines:[[1,0],[1,4],[4,5],[5,2],[0,3],[3,2]] },
+  "Taurus": { ko:"황소자리",
+    stars:[{n:"Aldebaran",ra:4.5987,dec:16.509,m:0.87,c:0xffb27a},{n:"Elnath",ra:5.4382,dec:28.608,m:1.65},
+      {n:"Alcyone",ra:3.7914,dec:24.105,m:2.87,c:0xbcd2ff},{n:"Hyadum",ra:4.3296,dec:15.628,m:3.65},
+      {n:"Theta Tau",ra:4.4766,dec:15.871,m:3.40},{n:"Zeta Tau",ra:5.6275,dec:21.143,m:3.00}],
+    lines:[[2,3],[3,0],[0,4],[0,1],[0,5]] },
+  "CanisMajor": { ko:"큰개자리",
+    stars:[{n:"Sirius",ra:6.7525,dec:-16.716,m:-1.46,c:0xeaf2ff},{n:"Mirzam",ra:6.3783,dec:-17.956,m:1.98},
+      {n:"Wezen",ra:7.1399,dec:-26.393,m:1.83},{n:"Adhara",ra:6.9770,dec:-28.972,m:1.50},
+      {n:"Aludra",ra:7.4015,dec:-29.303,m:2.45}],
+    lines:[[1,0],[0,2],[2,3],[2,4]] },
+  "CanisMinor": { ko:"작은개자리",
+    stars:[{n:"Procyon",ra:7.6550,dec:5.225,m:0.34},{n:"Gomeisa",ra:7.4527,dec:8.289,m:2.89}],
+    lines:[[0,1]] },
+  "Scorpius": { ko:"전갈자리",
+    stars:[{n:"Antares",ra:16.4901,dec:-26.432,m:1.06,c:0xff9a6a},{n:"Graffias",ra:16.0906,dec:-19.805,m:2.62},
+      {n:"Dschubba",ra:16.0056,dec:-22.622,m:2.29},{n:"Pi Sco",ra:15.9810,dec:-26.114,m:2.89},
+      {n:"Sargas",ra:17.6219,dec:-42.998,m:1.86},{n:"Shaula",ra:17.5601,dec:-37.104,m:1.62},
+      {n:"Tau Sco",ra:16.5981,dec:-28.216,m:2.82},{n:"Epsilon Sco",ra:16.8361,dec:-34.293,m:2.29}],
+    lines:[[1,2],[2,3],[3,0],[0,6],[6,7],[7,4],[4,5]] },
+  "Sagittarius": { ko:"궁수자리",
+    stars:[{n:"Kaus Aus.",ra:18.4029,dec:-34.385,m:1.79},{n:"Nunki",ra:18.9211,dec:-26.297,m:2.05},
+      {n:"Ascella",ra:19.0436,dec:-29.880,m:2.60},{n:"Kaus Media",ra:18.3499,dec:-29.828,m:2.70},
+      {n:"Kaus Bor.",ra:18.4662,dec:-25.421,m:2.81},{n:"Phi Sgr",ra:18.7621,dec:-26.991,m:3.17}],
+    lines:[[0,3],[3,4],[4,5],[5,1],[1,2],[2,0],[3,5]] },
+  "Cancer": { ko:"게자리",
+    stars:[{n:"Tarf",ra:8.2752,dec:9.186,m:3.52},{n:"Asellus Aus.",ra:8.7449,dec:18.154,m:3.94},
+      {n:"Asellus Bor.",ra:8.7215,dec:21.469,m:4.66},{n:"Acubens",ra:8.9748,dec:11.858,m:4.25},
+      {n:"Iota Cnc",ra:8.7791,dec:28.760,m:4.02}],
+    lines:[[0,1],[1,2],[2,4],[1,3]] },
+  "Virgo": { ko:"처녀자리",
+    stars:[{n:"Spica",ra:13.4199,dec:-11.161,m:0.98,c:0xbcd2ff},{n:"Vindemiatrix",ra:13.0362,dec:10.959,m:2.83},
+      {n:"Porrima",ra:12.6943,dec:-1.449,m:2.74},{n:"Auva",ra:12.9266,dec:3.398,m:3.38},
+      {n:"Zavijava",ra:11.8447,dec:1.765,m:3.59},{n:"Heze",ra:13.5784,dec:-0.596,m:3.38}],
+    lines:[[4,2],[2,3],[3,1],[2,5],[5,0]] },
+  "Libra": { ko:"천칭자리",
+    stars:[{n:"Zubeneschamali",ra:15.2833,dec:-9.383,m:2.61},{n:"Zubenelgenubi",ra:14.8479,dec:-16.042,m:2.75},
+      {n:"Brachium",ra:15.5924,dec:-25.282,m:3.29},{n:"Gamma Lib",ra:15.5871,dec:-14.789,m:3.91}],
+    lines:[[1,0],[0,3],[3,2],[1,3]] },
+  "Aries": { ko:"양자리",
+    stars:[{n:"Hamal",ra:2.1195,dec:23.463,m:2.00},{n:"Sheratan",ra:1.9108,dec:20.808,m:2.64},
+      {n:"Mesarthim",ra:1.8924,dec:19.294,m:3.86},{n:"41 Ari",ra:2.8330,dec:27.261,m:3.61}],
+    lines:[[2,1],[1,0],[0,3]] },
+  "Pisces": { ko:"물고기자리",
+    stars:[{n:"Alpherg",ra:1.1962,dec:15.346,m:3.62},{n:"Gamma Psc",ra:23.2860,dec:3.282,m:3.69},
+      {n:"Alrescha",ra:2.0334,dec:2.764,m:3.82},{n:"Omega Psc",ra:23.9928,dec:6.863,m:4.01},
+      {n:"Eta Psc",ra:1.5249,dec:15.346,m:3.62}],
+    lines:[[1,3],[3,2],[2,4],[4,0]] },
+  "Aquarius": { ko:"물병자리",
+    stars:[{n:"Sadalsuud",ra:21.5258,dec:-5.571,m:2.87},{n:"Sadalmelik",ra:22.0964,dec:-0.320,m:2.95},
+      {n:"Skat",ra:22.9109,dec:-15.821,m:3.27},{n:"Zeta Aqr",ra:22.4807,dec:-0.020,m:3.65},
+      {n:"Albali",ra:20.7945,dec:-9.496,m:3.78}],
+    lines:[[4,0],[0,1],[1,3],[3,2]] },
+  "Capricornus": { ko:"염소자리",
+    stars:[{n:"Deneb Algedi",ra:21.7841,dec:-16.127,m:2.81},{n:"Dabih",ra:20.3501,dec:-14.781,m:3.05},
+      {n:"Algedi",ra:20.3003,dec:-12.508,m:3.57},{n:"Nashira",ra:21.6680,dec:-16.662,m:3.68},
+      {n:"Psi Cap",ra:20.7686,dec:-25.270,m:4.13}],
+    lines:[[2,1],[1,4],[4,3],[3,0],[0,1]] },
+  "Pegasus": { ko:"페가수스자리",
+    stars:[{n:"Markab",ra:23.0793,dec:15.205,m:2.48},{n:"Scheat",ra:23.0629,dec:28.083,m:2.42},
+      {n:"Algenib",ra:0.2206,dec:15.184,m:2.83},{n:"Alpheratz",ra:0.1398,dec:29.091,m:2.06},
+      {n:"Enif",ra:21.7364,dec:9.875,m:2.40}],
+    lines:[[0,1],[1,3],[3,2],[2,0],[1,4]] },
+  "Andromeda": { ko:"안드로메다자리",
+    stars:[{n:"Alpheratz",ra:0.1398,dec:29.091,m:2.06},{n:"Mirach",ra:1.1622,dec:35.621,m:2.05},
+      {n:"Almach",ra:2.0650,dec:42.330,m:2.10},{n:"Delta And",ra:0.6555,dec:30.861,m:3.27}],
+    lines:[[0,3],[3,1],[1,2]] },
+  "Perseus": { ko:"페르세우스자리",
+    stars:[{n:"Mirfak",ra:3.4054,dec:49.861,m:1.79},{n:"Algol",ra:3.1361,dec:40.956,m:2.12},
+      {n:"Gamma Per",ra:3.0801,dec:53.506,m:2.91},{n:"Epsilon Per",ra:3.9644,dec:40.011,m:2.88},
+      {n:"Zeta Per",ra:3.9020,dec:31.884,m:2.85}],
+    lines:[[2,0],[0,1],[1,4],[0,3],[3,4]] },
+  "Auriga": { ko:"마차부자리",
+    stars:[{n:"Capella",ra:5.2782,dec:45.998,m:0.08,c:0xfff0c8},{n:"Menkalinan",ra:5.9921,dec:44.947,m:1.90},
+      {n:"Mahasim",ra:5.9953,dec:37.213,m:2.62},{n:"Hassaleh",ra:4.9497,dec:33.166,m:2.69},
+      {n:"Almaaz",ra:5.0327,dec:43.823,m:2.99}],
+    lines:[[0,1],[1,2],[2,3],[3,4],[4,0]] },
+  "Crux": { ko:"남십자자리",
+    stars:[{n:"Acrux",ra:12.4433,dec:-63.099,m:0.77,c:0xbcd2ff},{n:"Mimosa",ra:12.7953,dec:-59.689,m:1.25},
+      {n:"Gacrux",ra:12.5194,dec:-57.113,m:1.59,c:0xffc98a},{n:"Delta Cru",ra:12.2525,dec:-58.749,m:2.79}],
+    lines:[[0,2],[3,1]] },
+  "Centaurus": { ko:"센타우루스자리",
+    stars:[{n:"Rigil Kent.",ra:14.6601,dec:-60.834,m:-0.27,c:0xfff0c8},{n:"Hadar",ra:14.0637,dec:-60.373,m:0.61,c:0xbcd2ff},
+      {n:"Menkent",ra:14.1115,dec:-36.370,m:2.06},{n:"Muhlifain",ra:12.6919,dec:-48.960,m:2.20}],
+    lines:[[0,1],[1,3],[2,1]] },
+  "CoronaBorealis": { ko:"북쪽왕관자리",
+    stars:[{n:"Alphecca",ra:15.5781,dec:26.715,m:2.22},{n:"Nusakan",ra:15.4636,dec:29.106,m:3.66},
+      {n:"Gamma CrB",ra:15.7113,dec:26.296,m:3.81},{n:"Theta CrB",ra:15.5599,dec:31.359,m:4.14},
+      {n:"Delta CrB",ra:15.8261,dec:26.068,m:4.59}],
+    lines:[[3,1],[1,0],[0,2],[2,4]] },
+  "Draco": { ko:"용자리",
+    stars:[{n:"Eltanin",ra:17.9434,dec:51.489,m:2.23},{n:"Rastaban",ra:17.5072,dec:52.301,m:2.79},
+      {n:"Altais",ra:19.2092,dec:67.661,m:3.07},{n:"Aldhibah",ra:17.1465,dec:65.715,m:3.17},
+      {n:"Edasich",ra:15.4155,dec:58.966,m:3.29},{n:"Thuban",ra:14.0731,dec:64.376,m:3.65}],
+    lines:[[0,1],[1,2],[2,3],[3,4],[4,5]] },
+  "Cepheus": { ko:"케페우스자리",
+    stars:[{n:"Alderamin",ra:21.3097,dec:62.585,m:2.45},{n:"Alfirk",ra:21.4776,dec:70.561,m:3.23},
+      {n:"Errai",ra:23.6557,dec:77.632,m:3.21},{n:"Zeta Cep",ra:22.1810,dec:58.201,m:3.35},
+      {n:"Iota Cep",ra:22.8281,dec:66.200,m:3.50}],
+    lines:[[0,1],[1,2],[2,4],[4,3],[3,0]] },
+  "Triangulum": { ko:"삼각형자리",
+    stars:[{n:"Mothallah",ra:1.8847,dec:29.579,m:3.42},{n:"Beta Tri",ra:2.1597,dec:34.987,m:3.00},
+      {n:"Gamma Tri",ra:2.2887,dec:33.847,m:4.01}],
+    lines:[[0,1],[1,2],[2,0]] }
+};
+
+/* 황도 경도(도, J2000)에 따른 태양의 IAU 별자리 — 13개 구간(오피우커스 포함) */
+const ECL_CONST = [
+  [29.1,"Aries","양자리"],[53.5,"Taurus","황소자리"],[90.4,"Gemini","쌍둥이자리"],
+  [118.2,"Cancer","게자리"],[138.2,"Leo","사자자리"],[174.2,"Virgo","처녀자리"],
+  [218.0,"Libra","천칭자리"],[241.1,"Scorpius","전갈자리"],[247.7,"Ophiuchus","뱀주인자리"],
+  [266.4,"Sagittarius","궁수자리"],[299.7,"Capricornus","염소자리"],[327.6,"Aquarius","물병자리"],
+  [351.7,"Pisces","물고기자리"]
+];
+function sunConstellation(eclLonDeg){
+  let lon = ((eclLonDeg%360)+360)%360;
+  let best = ECL_CONST[ECL_CONST.length-1]; // 기본 물고기자리(351.7~360, 0~29.1)
+  for(const e of ECL_CONST){ if(lon>=e[0]) best=e; }
+  return { en:best[1], ko:best[2] };
+}
+
+/* ───────────────── 천문 계산 ───────────────── */
+// 율리우스일 (그레고리력/율리우스력 자동 전환, 천문 연도 표기)
+function julianDay(y,mo,d,h,mi){
+  let Y=y, M=mo;
+  const dayFrac = d + (h + mi/60)/24;
+  if(M<=2){ Y-=1; M+=12; }
+  // 1582-10-15 이후 그레고리력
+  const gregorian = (y>1582) || (y===1582 && (mo>10 || (mo===10 && d>=15)));
+  let B=0;
+  if(gregorian){ const A=Math.floor(Y/100); B=2-A+Math.floor(A/4); }
+  return Math.floor(365.25*(Y+4716)) + Math.floor(30.6001*(M+1)) + dayFrac + B - 1524.5;
+}
+// 율리우스일 → 달력 날짜
+function jdToDate(jd){
+  const z = Math.floor(jd+0.5);
+  const f = (jd+0.5)-z;
+  let A=z;
+  if(z>=2299161){ const a=Math.floor((z-1867216.25)/36524.25); A=z+1+a-Math.floor(a/4); }
+  const B=A+1524, C=Math.floor((B-122.1)/365.25), Dd=Math.floor(365.25*C), E=Math.floor((B-Dd)/30.6001);
+  const day=Math.floor(B-Dd-Math.floor(30.6001*E)+f);
+  const month = (E<14)? E-1 : E-13;
+  const year  = (month>2)? C-4716 : C-4715;
+  const hourF = f*24;
+  return { year, month, day, hour:Math.floor(hourF), min:Math.floor((hourF%1)*60) };
+}
+// Meeus 저정밀 태양 위치 → {ra(시), dec(도), eclLon(도)}
+function sunPosition(jd){
+  const T=(jd-2451545.0)/36525;
+  const L0=(280.46646+36000.76983*T+0.0003032*T*T)%360;
+  const M=(357.52911+35999.05029*T-0.0001537*T*T)*D2R;
+  const C=(1.914602-0.004817*T-0.000014*T*T)*Math.sin(M)
+        +(0.019993-0.000101*T)*Math.sin(2*M)
+        +0.000289*Math.sin(3*M);
+  const trueLon=L0+C;
+  const omega=(125.04-1934.136*T)*D2R;
+  const lambda=(trueLon-0.00569-0.00478*Math.sin(omega));
+  const eps=(23.439291-0.0130042*T-1.64e-7*T*T+5.04e-7*T*T*T + 0.00256*Math.cos(omega))*D2R;
+  const lam=lambda*D2R;
+  let ra=Math.atan2(Math.cos(eps)*Math.sin(lam),Math.cos(lam))*R2D/15;
+  if(ra<0) ra+=24;
+  const dec=Math.asin(Math.sin(eps)*Math.sin(lam))*R2D;
+  return { ra, dec, eclLon:((lambda%360)+360)%360 };
+}
+// RA(시)/Dec(도) → 천구상 3D 위치 (관측자 중심, +Y=북극)
+function raDecToVec3(raH,decD,r){
+  const ra=raH*15*D2R, dec=decD*D2R;
+  return new THREE.Vector3(
+    r*Math.cos(dec)*Math.cos(ra),
+    r*Math.sin(dec),
+   -r*Math.cos(dec)*Math.sin(ra)
+  );
+}
+// 포맷터
+function fmtRA(h){ const H=Math.floor(h), m=Math.floor((h-H)*60); return `${String(H).padStart(2,'0')}h ${String(m).padStart(2,'0')}m`; }
+function fmtDec(d){ const s=d<0?'−':'+', a=Math.abs(d); const D=Math.floor(a), m=Math.round((a-D)*60); return `${s}${D}° ${String(m).padStart(2,'0')}′`; }
+function fmtDate(o){ const bce=o.year<=0; const yy=bce?(1-o.year):o.year; return `${yy}${bce?' BCE':''}-${String(o.month).padStart(2,'0')}-${String(o.day).padStart(2,'0')}`; }
+
+/* ───────────────── Three.js 장면 구성 ───────────────── */
+const scene=new THREE.Scene();
+const camera=new THREE.PerspectiveCamera(60, innerWidth/innerHeight, 0.1, 4000);
+camera.position.set(0,0,0);
+const renderer=new THREE.WebGLRenderer({ antialias:true, preserveDrawingBuffer:true });
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+document.getElementById('scene').appendChild(renderer.domElement);
+
+const skyGroup=new THREE.Group();   // 별·별자리(J2000, 세차 회전 대상)
+scene.add(skyGroup);
+const fixedGroup=new THREE.Group(); // 태양·격자·황도(of-date 프레임, 회전 안 함)
+scene.add(fixedGroup);
+
+/* ─── 별 데이터 빌드: 실측 별 + 사실적 배경 별 ─── */
+const starList=[];   // {ra,dec,m,name,const,color}
+const constStarIndex={}; // "Const|localIdx" → global index
+let namedCount=0;
+for(const key in CONSTELLATIONS){
+  const c=CONSTELLATIONS[key];
+  c.stars.forEach((s,i)=>{
+    constStarIndex[key+'|'+i]=starList.length;
+    starList.push({ ra:s.ra, dec:s.dec, m:s.m, name:s.n, const:c.ko, color:s.c||0xffffff, real:true });
+  });
+}
+namedCount=starList.length;
+// 배경 별: 균일 분포 + 사실적 등급 분포(어두운 별이 압도적으로 많음). 총 6000+ 확보.
+const FILL=6200;
+for(let i=0;i<FILL;i++){
+  const u=Math.random(), v=Math.random();
+  const dec=Math.asin(2*v-1)*R2D;
+  const ra=u*24;
+  const m=3.2+Math.pow(Math.random(),0.45)*3.6; // 3.2 ~ 6.8
+  const tint=Math.random();
+  let col=0xffffff;
+  if(tint<0.12) col=0xbcd2ff; else if(tint<0.22) col=0xffd9b0; else if(tint<0.27) col=0xffb98a;
+  starList.push({ ra, dec, m, name:null, const:null, color:col, real:false });
+}
+
+// Points 지오메트리
+const N=starList.length;
+const positions=new Float32Array(N*3);
+const colors=new Float32Array(N*3);
+const sizes=new Float32Array(N);
+const mags=new Float32Array(N);
+const tmpC=new THREE.Color();
+function magToSize(m){ return Math.max(1.4, 12*Math.pow(2.2,(1.2-m)*0.42)); }
+for(let i=0;i<N;i++){
+  const s=starList[i];
+  const p=raDecToVec3(s.ra,s.dec,SKY_R);
+  positions[i*3]=p.x; positions[i*3+1]=p.y; positions[i*3+2]=p.z;
+  tmpC.setHex(s.color); colors[i*3]=tmpC.r; colors[i*3+1]=tmpC.g; colors[i*3+2]=tmpC.b;
+  sizes[i]=magToSize(s.m);
+  mags[i]=s.m;
+}
+const starGeo=new THREE.BufferGeometry();
+starGeo.setAttribute('position',new THREE.BufferAttribute(positions,3));
+starGeo.setAttribute('aColor',new THREE.BufferAttribute(colors,3));
+starGeo.setAttribute('aSize',new THREE.BufferAttribute(sizes,1));
+starGeo.setAttribute('aMag',new THREE.BufferAttribute(mags,1));
+
+// 별 셰이더: 등급기반 크기/밝기 + 줌(FOV)에 따른 LOD 한계등급(uLimitMag)으로 어두운 별 컬링
+const starMat=new THREE.ShaderMaterial({
+  uniforms:{ uScale:{value:1}, uLimitMag:{value:7.0} },
+  transparent:true, depthWrite:false, blending:THREE.AdditiveBlending,
+  vertexShader:`
+    attribute float aSize; attribute float aMag; attribute vec3 aColor;
+    uniform float uScale; uniform float uLimitMag;
+    varying vec3 vColor; varying float vCut;
+    void main(){
+      vColor=aColor;
+      vCut = aMag>uLimitMag ? 0.0 : 1.0;
+      vec4 mv=modelViewMatrix*vec4(position,1.0);
+      gl_Position=projectionMatrix*mv;
+      gl_PointSize=aSize*uScale*vCut;
+    }`,
+  fragmentShader:`
+    varying vec3 vColor; varying float vCut;
+    void main(){
+      if(vCut<0.5) discard;
+      vec2 d=gl_PointCoord-vec2(0.5);
+      float r=length(d);
+      if(r>0.5) discard;
+      float a=smoothstep(0.5,0.0,r);
+      a=pow(a,1.6);
+      gl_FragColor=vec4(vColor, a);
+    }`
+});
+const starPoints=new THREE.Points(starGeo,starMat);
+starPoints.frustumCulled=false; // 전천구 객체이므로 자체 분할 LOD 사용
+skyGroup.add(starPoints);
+
+/* ─── 별자리 연결선 ─── */
+const constLineGroup=new THREE.Group(); skyGroup.add(constLineGroup);
+const constLineMat=new THREE.LineBasicMaterial({ color:0x5e86d6, transparent:true, opacity:0.42 });
+for(const key in CONSTELLATIONS){
+  const c=CONSTELLATIONS[key];
+  const pts=[];
+  c.lines.forEach(([a,b])=>{
+    pts.push(raDecToVec3(c.stars[a].ra,c.stars[a].dec,SKY_R));
+    pts.push(raDecToVec3(c.stars[b].ra,c.stars[b].dec,SKY_R));
+  });
+  const g=new THREE.BufferGeometry().setFromPoints(pts);
+  constLineGroup.add(new THREE.LineSegments(g,constLineMat));
+}
+
+/* ─── 격자(적경/적위) ─── */
+const gridGroup=new THREE.Group(); fixedGroup.add(gridGroup); gridGroup.visible=false;
+const gridMat=new THREE.LineBasicMaterial({ color:0x33405e, transparent:true, opacity:0.5 });
+for(let dec=-60;dec<=60;dec+=30){ const pts=[]; for(let ra=0;ra<=24;ra+=0.25) pts.push(raDecToVec3(ra,dec,SKY_R*0.999)); gridGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),gridMat)); }
+for(let raH=0;raH<24;raH+=2){ const pts=[]; for(let dec=-85;dec<=85;dec+=2) pts.push(raDecToVec3(raH,dec,SKY_R*0.999)); gridGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),gridMat)); }
+
+/* ─── 천구 적도 ─── */
+const equatorGroup=new THREE.Group(); fixedGroup.add(equatorGroup); equatorGroup.visible=false;
+{ const pts=[]; for(let ra=0;ra<=24;ra+=0.1) pts.push(raDecToVec3(ra,0,SKY_R*0.998));
+  equatorGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:0x56c0a8,transparent:true,opacity:0.55}))); }
+
+/* ─── 황도선 ─── */
+const eclipticGroup=new THREE.Group(); fixedGroup.add(eclipticGroup);
+{ const eps=23.4393*D2R, pts=[];
+  for(let l=0;l<=360;l+=1){ const L=l*D2R;
+    const ra=Math.atan2(Math.cos(eps)*Math.sin(L),Math.cos(L))*R2D/15;
+    const dec=Math.asin(Math.sin(eps)*Math.sin(L))*R2D;
+    pts.push(raDecToVec3((ra+24)%24,dec,SKY_R*0.997));
+  }
+  eclipticGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),new THREE.LineBasicMaterial({color:0xf2b65a,transparent:true,opacity:0.5}))); }
+
+/* ─── 은하수 (은하면 따라 흩뿌린 희미한 점구름) ─── */
+const milkyGroup=new THREE.Group(); skyGroup.add(milkyGroup);
+{ // 은하좌표 → 적도좌표 변환 상수 (J2000 은하북극 RA192.86 Dec27.13, 교점 33°)
+  const aNGP=192.8595*D2R, dNGP=27.1283*D2R, lOmega=32.9319*D2R;
+  function galToEq(lDeg,bDeg){
+    const l=lDeg*D2R, b=bDeg*D2R;
+    const sinB=Math.sin(b), cosB=Math.cos(b);
+    const sinDec=Math.sin(dNGP)*sinB+Math.cos(dNGP)*cosB*Math.cos(lOmega-l);
+    const dec=Math.asin(sinDec);
+    const y=cosB*Math.sin(lOmega-l);
+    const x=Math.cos(dNGP)*sinB-Math.sin(dNGP)*cosB*Math.cos(lOmega-l);
+    let ra=aNGP+Math.atan2(y,x);
+    return { ra:((ra*R2D/15)%24+24)%24, dec:dec*R2D };
+  }
+  const MW=2600, pos=new Float32Array(MW*3), col=new Float32Array(MW*3), sz=new Float32Array(MW);
+  for(let i=0;i<MW;i++){
+    const l=Math.random()*360;
+    const b=(Math.random()-0.5)*2*Math.pow(Math.random(),1.5)*14; // 은하면 근처 집중
+    const eq=galToEq(l,b);
+    const p=raDecToVec3(eq.ra,eq.dec,SKY_R*0.995);
+    pos[i*3]=p.x; pos[i*3+1]=p.y; pos[i*3+2]=p.z;
+    const c=0.55+Math.random()*0.45; col[i*3]=c*0.8; col[i*3+1]=c*0.85; col[i*3+2]=c;
+    sz[i]=1.0+Math.random()*1.8;
+  }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  g.setAttribute('aColor',new THREE.BufferAttribute(col,3));
+  g.setAttribute('aSize',new THREE.BufferAttribute(sz,1));
+  g.setAttribute('aMag',new THREE.BufferAttribute(new Float32Array(MW).fill(5.0),1));
+  const m=starMat.clone(); m.uniforms.uLimitMag.value=99; m.opacity=0.4;
+  const mw=new THREE.Points(g,m); mw.frustumCulled=false; milkyGroup.add(mw);
+}
+
+/* ─── 태양 + 글로우 ─── */
+const sunGroup=new THREE.Group(); fixedGroup.add(sunGroup);
+function makeGlow(color,size){
+  const c=document.createElement('canvas'); c.width=c.height=128;
+  const ctx=c.getContext('2d'); const g=ctx.createRadialGradient(64,64,0,64,64,64);
+  g.addColorStop(0,'rgba(255,240,200,1)'); g.addColorStop(0.25,'rgba(255,210,120,0.9)');
+  g.addColorStop(0.5,'rgba(255,170,60,0.35)'); g.addColorStop(1,'rgba(255,150,40,0)');
+  ctx.fillStyle=g; ctx.fillRect(0,0,128,128);
+  const tex=new THREE.CanvasTexture(c);
+  const sp=new THREE.Sprite(new THREE.SpriteMaterial({ map:tex, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
+  sp.scale.set(size,size,1); return sp;
+}
+const sunSprite=makeGlow(0xffcc66,90); sunGroup.add(sunSprite);
+const sunCore=new THREE.Mesh(new THREE.SphereGeometry(8,16,16), new THREE.MeshBasicMaterial({color:0xfff2c8})); sunGroup.add(sunCore);
+
+/* ─── 태양 이동 궤적 ─── */
+const trailGroup=new THREE.Group(); fixedGroup.add(trailGroup);
+let trailPts=[]; let trailLine=null;
+function rebuildTrail(){
+  if(trailLine){ trailGroup.remove(trailLine); trailLine.geometry.dispose(); }
+  if(trailPts.length<2) return;
+  const g=new THREE.BufferGeometry().setFromPoints(trailPts);
+  trailLine=new THREE.Line(g,new THREE.LineBasicMaterial({color:0xf2b65a,transparent:true,opacity:0.65}));
+  trailGroup.add(trailLine);
+}
+
+/* ─── 선택 별 하이라이트 링 ─── */
+const selRing=makeGlow(0x6fd6ff,60); selRing.material.color=new THREE.Color(0x6fd6ff); selRing.visible=false; skyGroup.add(selRing);
+
+/* ───────────────── 상태 & 시간 ───────────────── */
+const SPEEDS=[
+  {label:"실시간",dps:1/86400},{label:"×10",dps:10/86400},{label:"×100",dps:100/86400},
+  {label:"×1000",dps:1000/86400},{label:"×1만",dps:10000/86400},
+  {label:"1일/초",dps:1},{label:"1주/초",dps:7},{label:"1개월/초",dps:30},{label:"1년/초",dps:365.25}
+];
+const state={
+  jd:0, baseJD:0, playing:false, speedIdx:5,
+  opts:{ constLines:true, constNames:true, starNames:false, precession:false,
+         ecliptic:true, equator:false, grid:false, milkyway:true, sunTrail:true }
+};
+
+/* ───────────────── 라벨 매니저 ───────────────── */
+const labelsEl=document.getElementById('labels');
+const labelItems=[]; // {el, getWorld:()=>Vector3, kind}
+function addLabel(text,kind,getWorld){
+  const el=document.createElement('div'); el.className='label '+kind; el.textContent=text;
+  labelsEl.appendChild(el); labelItems.push({el,getWorld,kind}); return el;
+}
+// 별자리 이름: 구성별 평균 위치
+for(const key in CONSTELLATIONS){
+  const c=CONSTELLATIONS[key];
+  let ra=0,dec=0; // RA 평균은 단순화(원형 평균 생략) — 라벨 위치 근사
+  let sx=0,sy=0,cx=0;
+  c.stars.forEach(s=>{ const a=s.ra*15*D2R; sx+=Math.cos(a); cx+=Math.sin(a); dec+=s.dec; });
+  ra=(Math.atan2(cx,sx)*R2D/15+24)%24; dec/=c.stars.length;
+  const local=raDecToVec3(ra,dec,SKY_R*0.96);
+  addLabel(c.ko,'constellation',()=>local.clone().applyMatrix4(skyGroup.matrixWorld));
+}
+// 밝은 별 이름(등급 < 2.6)
+starList.forEach((s,i)=>{
+  if(s.real && s.name && s.m<2.6){
+    const local=new THREE.Vector3(positions[i*3],positions[i*3+1],positions[i*3+2]).multiplyScalar(0.99);
+    addLabel(s.name,'star',()=>local.clone().applyMatrix4(skyGroup.matrixWorld));
+  }
+});
+// 태양 라벨
+const sunLabel=addLabel('태양','sun',()=>sunGroup.position.clone());
+
+const _ndc=new THREE.Vector3(), _fwd=new THREE.Vector3();
+function updateLabels(){
+  camera.getWorldDirection(_fwd);
+  for(const it of labelItems){
+    if(it.kind==='constellation' && !state.opts.constNames){ it.el.style.display='none'; continue; }
+    if(it.kind==='star' && !state.opts.starNames){ it.el.style.display='none'; continue; }
+    const w=it.getWorld();
+    const dir=w.clone().normalize();
+    if(dir.dot(_fwd)<0.15){ it.el.style.display='none'; continue; }
+    _ndc.copy(w).project(camera);
+    if(_ndc.z>1){ it.el.style.display='none'; continue; }
+    it.el.style.display='block';
+    it.el.style.left=((_ndc.x*0.5+0.5)*innerWidth)+'px';
+    it.el.style.top =((-_ndc.y*0.5+0.5)*innerHeight)+'px';
+  }
+}
+
+/* ───────────────── 세차 적용 ───────────────── */
+const eclPoleAxis=raDecToVec3(18,66.56,1).normalize();
+function applyPrecession(){
+  const yr=jdToDate(state.jd).year;
+  let angle=0;
+  if(state.opts.precession) angle=-(yr-2000)*PREC_RATE*D2R; // 황도극 축 회전 근사
+  skyGroup.quaternion.setFromAxisAngle(eclPoleAxis,angle);
+  skyGroup.updateMatrixWorld(true);
+}
+
+/* ───────────────── 태양/날짜 갱신 ───────────────── */
+const el={
+  bDate:document.getElementById('bDate'), bSun:document.getElementById('bSun'), bConst:document.getElementById('bConst'),
+};
+let lastTrailJD=-1e9;
+function updateSun(forceTrail){
+  const sp=sunPosition(state.jd);
+  const pos=raDecToVec3(sp.ra,sp.dec,SKY_R*0.99);
+  sunGroup.position.copy(pos);
+  const d=jdToDate(state.jd);
+  el.bDate.textContent=fmtDate(d);
+  el.bSun.textContent=`${fmtRA(sp.ra)} / ${fmtDec(sp.dec)}`;
+  const sc=sunConstellation(sp.eclLon);
+  el.bConst.textContent=sc.ko;
+  // 궤적 누적(과도한 점 방지: 최소 1일 간격, 최대 800점)
+  if(state.opts.sunTrail){
+    if(forceTrail || Math.abs(state.jd-lastTrailJD)>=1){
+      trailPts.push(pos.clone()); lastTrailJD=state.jd;
+      if(trailPts.length>800) trailPts.shift();
+      rebuildTrail();
+    }
+    trailGroup.visible=true;
+  } else trailGroup.visible=false;
+}
+
+/* ───────────────── 입력값 ↔ 시뮬레이션 ───────────────── */
+const inY=document.getElementById('inYear'),inMo=document.getElementById('inMonth'),inD=document.getElementById('inDay'),
+      inH=document.getElementById('inHour'),inMi=document.getElementById('inMin');
+function applyFromInputs(){
+  let y=Math.max(-3000,Math.min(3000,parseInt(inY.value)||2000));
+  let mo=Math.max(1,Math.min(12,parseInt(inMo.value)||1));
+  let d=Math.max(1,Math.min(31,parseInt(inD.value)||1));
+  let h=Math.max(0,Math.min(23,parseInt(inH.value)||0));
+  let mi=Math.max(0,Math.min(59,parseInt(inMi.value)||0));
+  state.jd=julianDay(y,mo,d,h,mi);
+  trailPts=[]; lastTrailJD=-1e9; rebuildTrail();
+  applyPrecession(); updateSun(true);
+  toast(`날짜 적용: ${fmtDate(jdToDate(state.jd))}`);
+}
+function inputsFromJD(){
+  const d=jdToDate(state.jd);
+  inY.value=d.year; inMo.value=d.month; inD.value=d.day; inH.value=d.hour; inMi.value=d.min;
+}
+
+/* ───────────────── UI 바인딩 ───────────────── */
+function toast(msg){ const t=document.getElementById('toast'); t.textContent=msg; t.classList.add('show'); clearTimeout(toast._t); toast._t=setTimeout(()=>t.classList.remove('show'),1800); }
+
+// 배속 그리드
+const speedGrid=document.getElementById('speedGrid');
+SPEEDS.forEach((s,i)=>{ const b=document.createElement('button'); b.textContent=s.label;
+  if(i===state.speedIdx) b.classList.add('active');
+  b.onclick=()=>{ state.speedIdx=i; [...speedGrid.children].forEach(c=>c.classList.remove('active')); b.classList.add('active'); toast(`배속: ${s.label}`); };
+  speedGrid.appendChild(b); });
+
+// 재생 제어
+const playLabel=document.getElementById('playLabel'), playState=document.getElementById('playState');
+function setPlaying(p){ state.playing=p; playLabel.textContent=p?'재생 중':'정지'; playState.classList.toggle('playing',p); }
+document.getElementById('playBtn').onclick=()=>setPlaying(true);
+document.getElementById('pauseBtn').onclick=()=>setPlaying(false);
+document.getElementById('resetBtn').onclick=()=>{ state.jd=state.baseJD; setPlaying(false); inputsFromJD(); trailPts=[]; lastTrailJD=-1e9; rebuildTrail(); applyPrecession(); updateSun(true); toast('초기 날짜로 초기화'); };
+document.getElementById('applyDate').onclick=applyFromInputs;
+document.getElementById('nowBtn').onclick=()=>{
+  const now=new Date();
+  state.jd=julianDay(now.getUTCFullYear(),now.getUTCMonth()+1,now.getUTCDate(),now.getUTCHours(),now.getUTCMinutes());
+  inputsFromJD(); trailPts=[]; lastTrailJD=-1e9; rebuildTrail(); applyPrecession(); updateSun(true); toast('현재 날짜로 이동');
+};
+
+// 토글
+document.querySelectorAll('.toggle').forEach(t=>{
+  const key=t.dataset.key;
+  t.onclick=()=>{ state.opts[key]=!state.opts[key]; t.classList.toggle('on',state.opts[key]); applyOpts(); };
+});
+function applyOpts(){
+  constLineGroup.visible=state.opts.constLines;
+  gridGroup.visible=state.opts.grid;
+  equatorGroup.visible=state.opts.equator;
+  eclipticGroup.visible=state.opts.ecliptic;
+  milkyGroup.visible=state.opts.milkyway;
+  applyPrecession(); updateSun(false);
+}
+
+// 스크린샷
+document.getElementById('shotBtn').onclick=()=>{
+  renderer.render(scene,camera);
+  const url=renderer.domElement.toDataURL('image/png');
+  const a=document.createElement('a'); a.href=url; a.download=`celestial_${fmtDate(jdToDate(state.jd)).replace(/\s/g,'')}.png`; a.click();
+  toast('스크린샷을 저장했습니다');
+};
+
+// 모바일 패널 접기
+document.getElementById('collapseBtn').onclick=()=>document.getElementById('left').classList.toggle('collapsed');
+
+/* ───────────────── 검색 ───────────────── */
+function pointCameraAt(vec){
+  // 카메라가 해당 방향을 바라보도록 yaw/pitch 설정
+  const dir=vec.clone().normalize();
+  view.pitch=Math.asin(THREE.MathUtils.clamp(dir.y,-1,1));
+  view.yaw=Math.atan2(dir.x,-dir.z);
+  camera.fov=Math.max(20,Math.min(camera.fov,35)); camera.updateProjectionMatrix();
+  if(typeof updateCamera==='function') updateCamera();
+}
+function doSearch(){
+  const q=document.getElementById('searchInput').value.trim().toLowerCase();
+  if(!q){ return; }
+  // 별 검색
+  let found=-1;
+  for(let i=0;i<namedCount;i++){ const s=starList[i]; if(s.name && s.name.toLowerCase().includes(q)){ found=i; break; } }
+  if(found>=0){
+    const w=new THREE.Vector3(positions[found*3],positions[found*3+1],positions[found*3+2]).applyMatrix4(skyGroup.matrixWorld);
+    pointCameraAt(w); selectStar(found); toast(`별: ${starList[found].name}`); return;
+  }
+  // 별자리 검색(한글/영문)
+  for(const key in CONSTELLATIONS){
+    const c=CONSTELLATIONS[key];
+    if(key.toLowerCase().includes(q) || c.ko.includes(q)){
+      let sx=0,cx=0,dec=0; c.stars.forEach(s=>{const a=s.ra*15*D2R; sx+=Math.cos(a); cx+=Math.sin(a); dec+=s.dec;});
+      const ra=(Math.atan2(cx,sx)*R2D/15+24)%24; dec/=c.stars.length;
+      const w=raDecToVec3(ra,dec,SKY_R).applyMatrix4(skyGroup.matrixWorld);
+      pointCameraAt(w); toast(`별자리: ${c.ko}`); return;
+    }
+  }
+  toast('검색 결과가 없습니다');
+}
+document.getElementById('searchBtn').onclick=doSearch;
+document.getElementById('searchInput').addEventListener('keydown',e=>{ if(e.key==='Enter') doSearch(); });
+
+/* ───────────────── 별 선택(레이캐스트) ───────────────── */
+const raycaster=new THREE.Raycaster(); raycaster.params.Points.threshold=14;
+const mouse=new THREE.Vector2();
+const rEl={ name:document.getElementById('starName'), empty:document.getElementById('starEmpty'), info:document.getElementById('starInfo'),
+  ra:document.getElementById('sRA'), dec:document.getElementById('sDec'), mag:document.getElementById('sMag'), const:document.getElementById('sConst') };
+function selectStar(i){
+  const s=starList[i];
+  rEl.empty.style.display='none'; rEl.info.style.display='block';
+  rEl.name.textContent=s.name||'이름 없는 별';
+  rEl.ra.textContent=fmtRA(s.ra); rEl.dec.textContent=fmtDec(s.dec);
+  rEl.mag.textContent=s.m.toFixed(2); rEl.const.textContent=s.const||'—';
+  const w=new THREE.Vector3(positions[i*3],positions[i*3+1],positions[i*3+2]).multiplyScalar(0.985);
+  selRing.position.copy(w); selRing.visible=true;
+}
+function onPick(clientX,clientY){
+  mouse.x=(clientX/innerWidth)*2-1; mouse.y=-(clientY/innerHeight)*2+1;
+  raycaster.setFromCamera(mouse,camera);
+  const hits=raycaster.intersectObject(starPoints);
+  if(hits.length){
+    // 가장 밝은(작은 등급) 후보 우선
+    let best=hits[0].index, bestM=starList[best].m;
+    for(const h of hits){ if(starList[h.index].m<bestM){ best=h.index; bestM=starList[h.index].m; } }
+    selectStar(best);
+  }
+}
+
+/* ───────────────── 카메라 컨트롤 (플라네타리움식) ───────────────── */
+const view={ yaw:0, pitch:0.2, dragging:false };
+const pointers=new Map(); let pinchDist=0;
+const dom=renderer.domElement;
+function updateCamera(){
+  const cp=Math.cos(view.pitch), sp=Math.sin(view.pitch), sy=Math.sin(view.yaw), cy=Math.cos(view.yaw);
+  const dir=new THREE.Vector3(cp*sy, sp, -cp*cy);
+  camera.lookAt(dir);
+}
+dom.addEventListener('pointerdown',e=>{ dom.setPointerCapture(e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY,moved:0}); view.dragging=true; });
+dom.addEventListener('pointermove',e=>{
+  if(!pointers.has(e.pointerId)) return;
+  const p=pointers.get(e.pointerId); const dx=e.clientX-p.x, dy=e.clientY-p.y; p.moved+=Math.abs(dx)+Math.abs(dy);
+  p.x=e.clientX; p.y=e.clientY;
+  if(pointers.size>=2){
+    const ps=[...pointers.values()]; const nd=Math.hypot(ps[0].x-ps[1].x,ps[0].y-ps[1].y);
+    if(pinchDist){ camera.fov=THREE.MathUtils.clamp(camera.fov*(pinchDist/nd),10,100); camera.updateProjectionMatrix(); }
+    pinchDist=nd;
+  } else {
+    const sens=camera.fov/innerHeight*1.6*D2R*30;
+    view.yaw   -= dx*camera.fov*0.00014;
+    view.pitch += dy*camera.fov*0.00014;
+    view.pitch = THREE.MathUtils.clamp(view.pitch,-1.553,1.553);
+    updateCamera();
+  }
+});
+function endPointer(e){
+  const p=pointers.get(e.pointerId);
+  if(p && p.moved<6 && pointers.size===1) onPick(e.clientX,e.clientY); // 클릭=선택
+  pointers.delete(e.pointerId); if(pointers.size<2) pinchDist=0; if(pointers.size===0) view.dragging=false;
+}
+dom.addEventListener('pointerup',endPointer);
+dom.addEventListener('pointercancel',endPointer);
+dom.addEventListener('wheel',e=>{ e.preventDefault(); camera.fov=THREE.MathUtils.clamp(camera.fov+e.deltaY*0.04,10,100); camera.updateProjectionMatrix(); },{passive:false});
+
+window.addEventListener('resize',()=>{ camera.aspect=innerWidth/innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth,innerHeight); });
+
+/* ───────────────── 렌더 루프 ───────────────── */
+let prev=performance.now();
+function animate(now){
+  requestAnimationFrame(animate);
+  const dt=(now-prev)/1000; prev=now;
+  if(state.playing){
+    state.jd += dt*SPEEDS[state.speedIdx].dps;
+    if(state.jd<julianDay(-3000,1,1,0,0)) state.jd=julianDay(-3000,1,1,0,0);
+    if(state.jd>julianDay(3000,12,31,23,59)) state.jd=julianDay(3000,12,31,23,59);
+    inputsFromJD(); applyPrecession(); updateSun(false);
+  }
+  // LOD: FOV(줌)에 따라 한계등급 조정 — 좁게 볼수록 어두운 별까지
+  starMat.uniforms.uLimitMag.value = THREE.MathUtils.clamp(7.2 - (camera.fov-10)/90*2.6, 4.4, 7.2);
+  starMat.uniforms.uScale.value = (renderer.getPixelRatio()) * (60/camera.fov);
+  // 선택 링 회전 효과
+  if(selRing.visible){ selRing.material.rotation+=0.01; }
+  updateLabels();
+  renderer.render(scene,camera);
+}
+
+/* ───────────────── 초기화 ───────────────── */
+function init(){
+  applyFromInputs();
+  state.baseJD=state.jd;
+  setPlaying(false);
+  applyOpts(); updateCamera();
+  // 초기 시선: 황도/태양 근처로
+  pointCameraAt(sunGroup.position); camera.fov=55; camera.updateProjectionMatrix();
+  requestAnimationFrame(animate);
+  setTimeout(()=>{ const l=document.getElementById('loader'); l.style.opacity='0'; setTimeout(()=>l.remove(),600); },300);
+}
+init();
+</script>
+</body>
+</html>
